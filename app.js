@@ -43,11 +43,18 @@
     return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   }
 
-  function deviceId() {
-    let id = LS.get('device_id');
-    if (!id) { id = uuid(); LS.set('device_id', id); }
-    return id;
-  }
+  /**
+   * 裝置登記沿用店面知識系統（同在 kuohankp-source.github.io，瀏覽器共用 localStorage）。
+   * 鍵名與格式要和知識系統一致：值是 JSON 字串。
+   */
+  const SHARED = { token: 'sanada_device_token', info: 'sanada_device_info' };
+  const Shared = {
+    get: function (k) { try { const v = localStorage.getItem(k); return v == null ? '' : JSON.parse(v); } catch (e) { return ''; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 無痕模式等 */ } },
+    del: function (k) { try { localStorage.removeItem(k); } catch (e) { /* 忽略 */ } }
+  };
+  function deviceToken() { return String(Shared.get(SHARED.token) || ''); }
+  function forgetDevice() { Shared.del(SHARED.token); Shared.del(SHARED.info); }
 
   /**
    * 防誤觸點擊：放開時手指移動 < 10px、按壓 < 1.2 秒才算點擊；
@@ -89,8 +96,7 @@
     }
     const body = Object.assign({
       action: action,
-      deviceCode: LS.get('device_code') || '',
-      deviceId: deviceId(),
+      deviceToken: deviceToken(),
       store: state.store,
       staff: state.staff ? state.staff.code : '',
       payload: payload || {}
@@ -286,26 +292,26 @@
 
   function viewBind(errMsg) {
     $('#top-store').textContent = CFG.APP_NAME || '點貨系統';
-    const codeInput = h('input', { type: 'text', autocapitalize: 'characters', autocomplete: 'off', placeholder: '8 碼裝置碼' });
-    const btn = h('button', { class: 'btn primary block', type: 'button' }, ['綁定這台裝置']);
+    const codeInput = h('input', { type: 'text', autocapitalize: 'characters', autocomplete: 'off', placeholder: '裝置碼' });
+    const btn = h('button', { class: 'btn primary block', type: 'button' }, ['登記這台裝置']);
     onTap(btn, function () {
       const code = codeInput.value.trim().toUpperCase();
-      if (code.length < 6) { toast('請輸入完整的裝置碼'); return; }
+      if (code.length < 4) { toast('請輸入完整的裝置碼'); return; }
       btn.disabled = true;
-      LS.set('device_code', code);
-      api('bind', {}).then(function (res) {
+      api('register', {}, { deviceCode: code }).then(function (res) {
+        Shared.set(SHARED.token, res.deviceToken);
+        Shared.set(SHARED.info, res.deviceInfo);
         state.boot = res;
         route();
       }).catch(function (err) {
-        LS.del('device_code');
         btn.disabled = false;
         toast(err.message);
       });
     });
     setMain([
       h('div', { class: 'card' }, [
-        h('h2', { text: '第一次使用：綁定裝置' }),
-        h('p', { class: 'muted', text: '請輸入老闆給這台手機或平板的裝置碼。一個裝置碼只能綁定一台裝置。' }),
+        h('h2', { text: '第一次使用：登記裝置' }),
+        h('p', { class: 'muted', text: '請輸入這台手機或平板的裝置碼（和知識系統用的是同一組）。在知識系統登記過的裝置不用再輸入。一組裝置碼只能登記一台裝置。' }),
         errMsg ? h('p', { style: 'color:#b3261e', text: errMsg }) : null,
         h('label', { text: '裝置碼' }),
         codeInput,
@@ -466,11 +472,11 @@
   // ── 路由與啟動 ──
 
   function route() {
-    if (!LS.get('device_code')) { viewBind(); return; }
+    if (!deviceToken()) { viewBind(); return; }
     if (!state.boot) {
       api('bootstrap', {}).then(function (res) { state.boot = res; route(); }).catch(function (err) {
-        if (['BAD_DEVICE', 'NOT_BOUND', 'BOUND_ELSEWHERE', 'NO_DEVICE'].indexOf(err.code) >= 0) {
-          LS.del('device_code');
+        if (['BAD_DEVICE', 'NO_DEVICE'].indexOf(err.code) >= 0) {
+          forgetDevice();
           viewBind(err.message);
         } else {
           setMain([h('div', { class: 'card' }, [
