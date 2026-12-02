@@ -1,5 +1,5 @@
 // 只快取畫面檔案；資料一律即時向後端讀取，不做離線寫入
-const CACHE = 'x-receiving-v2';
+const CACHE = 'x-receiving-v3';
 const SHELL = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
