@@ -524,25 +524,33 @@
     return [it.sku, it.model, it.name, it.color, it.size].filter(function (x) { return x !== '' && x !== null && x !== undefined; }).join(' ');
   }
 
-  // ── 點貨（點貨單清單） ──
+  // ── 點貨（依廠商、訂貨日期選批次） ──
 
   function viewReceive() {
     header();
     const box = h('div', {}, [h('p', { class: 'muted', text: '讀取中…' })]);
-    setMain([backNav('#home'), h('h2', { text: '點貨' }), box]);
+    setMain([backNav('#home'), h('h2', { text: '點貨' }),
+      h('p', { class: 'muted', text: '先找到貨的廠商，再依訂貨日期打開那一批，核對實際到貨後點貨。' }), box]);
 
     api('receipt_list', {}).then(function (res) {
       box.innerHTML = '';
-      const pv = h('div', { class: 'card' }, [h('h3', { text: '待點貨（店長已顯示的品項）' })]);
-      if (!res.pendingVendors.length) pv.appendChild(h('p', { class: 'muted', text: '目前沒有待點貨的品項' }));
-      res.pendingVendors.forEach(function (v) {
-        pv.appendChild(h('button', {
-          class: 'list-btn', type: 'button', onTap: function () { createReceipt(v.vendor); }
-        }, [h('span', { class: 'strong', text: v.vendor }), h('span', { class: 'muted', text: v.lines + ' 列・待到 ' + v.qty + ' 件　＋建立點貨單' })]));
+      if (!res.pending.length) box.appendChild(h('div', { class: 'card' }, [h('p', { class: 'muted', text: '目前沒有待點貨的批次（店長顯示後才會出現）' })]));
+      res.pending.forEach(function (v) {
+        const card = h('div', { class: 'card' }, [h('h3', { text: v.vendor + '（' + v.batches.length + ' 批）' })]);
+        v.batches.forEach(function (b) {
+          card.appendChild(h('button', {
+            class: 'list-btn', type: 'button',
+            onTap: function () { if (b.open_receipt_id) location.hash = '#r/' + b.open_receipt_id; else createReceipt(b); }
+          }, [
+            h('span', {}, [
+              h('span', { class: 'strong', text: '訂貨 ' + b.order_date + '　' }),
+              b.open_receipt_id ? h('span', { class: 'badge b-warn', text: '點貨中 ' + b.open_receipt_id }) : null
+            ]),
+            h('span', { class: 'muted', text: b.lines + ' 列・待到 ' + b.qty + ' 件' + (b.partial ? '・其中 ' + b.partial + ' 列部分到貨' : '') + (b.eta_note ? '・預計 ' + b.eta_note : '') })
+          ]));
+        });
+        box.appendChild(card);
       });
-      pv.appendChild(h('div', { style: 'height:10px' }));
-      pv.appendChild(h('button', { class: 'btn primary block', type: 'button', onTap: function () { createReceipt(''); } }, ['＋ 建立點貨單']));
-      box.appendChild(pv);
 
       const op = h('div', { class: 'card' }, [h('h3', { text: '進行中的點貨單' })]);
       if (!res.open.length) op.appendChild(h('p', { class: 'muted', text: '沒有' }));
@@ -559,14 +567,13 @@
 
   function receiptRow(r) {
     return h('button', { class: 'list-btn', type: 'button', onTap: function () { location.hash = '#r/' + r.receipt_id; } }, [
-      h('span', {}, [h('span', { class: 'strong', text: r.receipt_id + '　' }), statusBadge(r.status)]),
+      h('span', {}, [h('span', { class: 'strong', text: r.receipt_id + (r.order_date ? '　訂貨 ' + r.order_date : '') + '　' }), statusBadge(r.status)]),
       h('span', { class: 'muted', text: r.vendor + '・' + r.carrier + '・' + r.packages + ' 件・點貨 ' + r.counter + (r.checker ? '・核對 ' + r.checker : '') })
     ]);
   }
 
-  function createReceipt(vendor) {
+  function createReceipt(b) {
     const L = state.boot.lists;
-    const vSel = selectEl([{ value: '', text: '請選廠商' }].concat(L.vendors.map(function (v) { return { value: v, text: v }; })), vendor);
     const cSel = selectEl([{ value: '', text: '請選貨運' }].concat(L.carriers.map(function (v) { return { value: v, text: v }; })), '');
     const nowH = Math.min(22, Math.max(11, new Date().getHours()));
     const hours = [];
@@ -575,8 +582,8 @@
     const pk = stepper(1, 1);
     const ok = h('button', { class: 'btn primary', type: 'button' }, ['下一步']);
     const close = modal([
-      h('h3', { text: '建立點貨單' }),
-      h('label', { text: '廠商' }), vSel,
+      h('h3', { text: '點貨：' + b.vendor + '　訂貨 ' + b.order_date }),
+      h('p', { class: 'muted', text: b.lines + ' 列・待到 ' + b.qty + ' 件' }),
       h('label', { text: '貨運' }), cSel,
       h('label', { text: '到貨時間' }), hSel,
       h('label', { text: '件數' }), pk.el,
@@ -586,211 +593,208 @@
       ])
     ]);
     onTap(ok, function () {
-      const p = { vendor: vSel.value, carrier: cSel.value, arrival_hour: hSel.value, packages: pk.get() };
-      if (!p.vendor) { toast('請選廠商'); return; }
+      const p = { po_id: b.po_id, carrier: cSel.value, arrival_hour: hSel.value, packages: pk.get() };
       if (!p.carrier) { toast('請選貨運'); return; }
       if (!(p.packages >= 1)) { toast('件數要是正整數'); return; }
       close();
       runWrite({
         action: 'receipt_create',
         payload: p,
-        confirm: { title: '確認建立點貨單', lines: ['店別：' + state.boot.stores[state.store], '廠商：' + p.vendor, '貨運：' + p.carrier + '・' + p.arrival_hour + ' 點・' + p.packages + ' 件'] },
+        confirm: { title: '確認建立點貨單', lines: [
+          '店別：' + state.boot.stores[state.store], '批次：' + b.vendor + '　訂貨 ' + b.order_date + '（' + b.lines + ' 列）',
+          '貨運：' + p.carrier + '・' + p.arrival_hour + ' 點・' + p.packages + ' 件'
+        ] },
         onUndone: function () { location.hash = '#receive'; }
       }).then(function (res) { if (res) location.hash = '#r/' + res.receipt_id; });
     });
   }
 
-  // ── 點貨單（勾實到、登錄存貨本、核對） ──
+  // ── 點貨單（表格：勾實到、登錄存貨本、核對） ──
+
+  function cellText(v) { return h('td', { text: v === null || v === undefined ? '' : String(v) }); }
 
   function viewReceipt(id) {
     header();
     const box = h('div', {}, [h('p', { class: 'muted', text: '讀取中…' })]);
-    const sel = {};   // line_id → { qty, note, shelf_loc, stock_loc }
     let data = null;
-    setMain([backNav('#receive', '← 點貨單清單'), box]);
+    setMain([backNav('#receive', '← 點貨'), box]);
 
     function load() {
-      return api('receipt_detail', { receipt_id: id }).then(function (res) {
-        data = res;
-        Object.keys(sel).forEach(function (k) {
-          if (!res.candidates.some(function (c) { return c.line_id === k; })) delete sel[k];
-        });
-        render();
-      }).catch(function (err) { box.innerHTML = ''; box.appendChild(h('p', { class: 'muted', text: err.message })); });
+      return api('receipt_detail', { receipt_id: id }).then(function (res) { data = res; render(); })
+        .catch(function (err) { box.innerHTML = ''; box.appendChild(h('p', { class: 'muted', text: err.message })); });
     }
 
     function render() {
       const d = data, rc = d.receipt;
       box.innerHTML = '';
       box.appendChild(h('div', { class: 'card' }, [
-        h('div', { class: 'title-row' }, [h('h2', { text: rc.receipt_id }), statusBadge(rc.status)]),
-        h('div', { class: 'muted', text: rc.vendor + '・' + rc.carrier + '・' + rc.arrival_hour + ' 點到貨・' + rc.packages + ' 件' }),
-        h('div', { class: 'muted', text: '點貨：' + rc.counter + (rc.checker ? '　核對：' + rc.checker + '（' + rc.checked_at + '）' : '') }),
+        h('div', { class: 'title-row' }, [
+          h('h2', { text: rc.receipt_id + (rc.order_date ? '　訂貨 ' + rc.order_date : '') }),
+          statusBadge(rc.status)
+        ]),
+        h('div', { class: 'muted', text: rc.vendor + '・' + rc.carrier + '・' + rc.arrival_hour + ' 點到貨・' + rc.packages + ' 件・點貨 ' + rc.counter + (rc.checker ? '・核對 ' + rc.checker + '（' + rc.checked_at + '）' : '') }),
         !d.arrivals.length ? h('div', { class: 'right' }, [
           h('button', { class: 'more-btn', type: 'button', 'aria-label': '更多', onTap: receiptMore }, ['⋯'])
         ]) : null
       ]));
-
-      if (d.can.receive) box.appendChild(renderCandidates());
-      box.appendChild(renderArrivals());
-
-      if (d.can.check) {
-        const btn = h('button', { class: 'btn primary block', type: 'button' }, ['核對完成，送出']);
-        onTap(btn, function () {
-          runWrite({
-            action: 'check_submit', button: btn,
-            payload: { receipt_id: id },
-            confirm: {
-              title: '確認核對',
-              lines: ['點貨單：' + id, '本店入庫 ' + d.arrivals.filter(function (a) { return a.local; }).length + ' 筆都已對過紙本存貨本', '核對人員不能是點貨人員（' + d.counters.join('、') + '）']
-            },
-            onUndone: load
-          }).then(function (res) { if (res) load(); });
-        });
-        box.appendChild(h('div', { class: 'card' }, [
-          h('h3', { text: '核對（第二人）' }),
-          h('p', { class: 'muted', text: '請另一位同事逐筆對紙本存貨本，確認都寫對了再送出。點貨人員：' + d.counters.join('、') }),
-          btn
-        ]));
-      }
+      if (d.can.receive && (d.candidates.length || !d.arrivals.length)) box.appendChild(renderCandidates());
+      if (d.arrivals.length || !d.can.receive) box.appendChild(renderArrivals());
+      if (d.can.check) box.appendChild(renderCheck());
     }
 
+    // 勾實到：一個品項一列，實到預設＝應到，數量不對直接在格子裡改
     function renderCandidates() {
       const d = data;
       const card = h('div', { class: 'card' }, [h('h3', { text: '勾實到' }),
-        h('p', { class: 'muted', text: '點一下品項＝實到剩餘數量；數量不同請按右邊的數字修改。' })]);
-      if (!d.candidates.length) card.appendChild(h('p', { class: 'muted', text: '這個廠商沒有待點貨的品項（請店長確認批次已顯示）' }));
-      d.candidates.forEach(function (c) {
-        const s = sel[c.line_id];
-        const tags = [];
-        if (c.dest) tags.push(h('span', { class: 'tag tag-dest', text: '分貨→' + c.dest }));
-        if (c.customer_order_id) tags.push(h('span', { class: 'tag tag-co', text: '客訂 ' + c.customer_order_id }));
-        if (s && s.qty > c.remaining) tags.push(h('span', { class: 'tag tag-over', text: '多到 ' + (s.qty - c.remaining) }));
-        const main = h('button', { class: 'pick-main', type: 'button', onTap: function () {
-          if (sel[c.line_id]) delete sel[c.line_id]; else sel[c.line_id] = { qty: c.remaining };
-          render();
-        } }, [
-          h('span', { class: 'check-box', text: s ? '✓' : '' }),
-          h('span', { class: 'pick-text' }, [
-            h('span', { class: 'strong', text: itemText(c) }),
-            h('span', { class: 'muted', text: '訂 ' + c.qty_ordered + '・已到 ' + c.qty_received + '・剩 ' + c.remaining + '・' + c.order_date }),
-            tags.length ? h('span', { class: 'tags' }, tags) : null
-          ])
-        ]);
-        const qtyBtn = h('button', { class: 'qty-btn', type: 'button', onTap: function () { editQty(c); } }, [s ? String(s.qty) : '數量']);
-        card.appendChild(h('div', { class: 'pick-row' + (s ? ' on' : '') }, [main, qtyBtn]));
-      });
-      const keys = Object.keys(sel);
-      if (keys.length) {
-        const total = keys.reduce(function (t, k) { return t + sel[k].qty; }, 0);
-        const btn = h('button', { class: 'btn primary block sticky-submit', type: 'button' }, ['送出實到（' + keys.length + ' 列、共 ' + total + ' 件）']);
-        onTap(btn, function () { submitArrivals(btn); });
-        card.appendChild(btn);
+        h('p', { class: 'muted', text: '到了就勾左邊；實到已預填應到數量，不一樣直接改。多到要填備註。' })]);
+      if (!d.candidates.length) {
+        card.appendChild(h('p', { class: 'muted', text: '這個批次的品項都到齊了' }));
+        return card;
       }
+      const rows = [];
+      const submit = h('button', { class: 'btn primary block sticky-submit', type: 'button', disabled: true }, ['送出實到']);
+      function refresh() {
+        let n = 0, total = 0;
+        rows.forEach(function (r) {
+          const q = parseInt(r.qty.value, 10);
+          const over = r.on && q > r.c.remaining;
+          r.tr.classList.toggle('on', r.on);
+          r.tr.classList.toggle('over', !!over);
+          r.note.placeholder = over ? '多到必填' : '';
+          r.cb.textContent = r.on ? '✓' : '';
+          if (r.on) { n++; total += q || 0; }
+        });
+        submit.textContent = n ? '送出實到（' + n + ' 列、共 ' + total + ' 件）' : '送出實到（請先勾選）';
+        submit.disabled = !n;
+        allBtn.textContent = rows.every(function (r) { return r.on; }) ? '全部取消' : '全部勾選';
+      }
+      const allBtn = h('button', { class: 'btn small', type: 'button', onTap: function () {
+        const target = !rows.every(function (r) { return r.on; });
+        rows.forEach(function (r) {
+          r.on = target;
+          if (target && !(parseInt(r.qty.value, 10) > 0)) r.qty.value = String(r.c.remaining);
+        });
+        refresh();
+      } }, ['全部勾選']);
+
+      const tbody = h('tbody', {});
+      d.candidates.forEach(function (c) {
+        const r = { c: c, on: false };
+        r.cb = h('button', { class: 'cb', type: 'button', 'aria-label': '勾選 ' + c.sku });
+        r.qty = h('input', { type: 'text', inputmode: 'numeric', class: 'in-qty', value: String(c.remaining) });
+        r.shelf = h('input', { type: 'text', class: 'in-loc' });
+        r.stock = h('input', { type: 'text', class: 'in-loc' });
+        r.note = h('input', { type: 'text', class: 'in-note' });
+        onTap(r.cb, function () {
+          r.on = !r.on;
+          if (r.on && !(parseInt(r.qty.value, 10) > 0)) r.qty.value = String(c.remaining);
+          refresh();
+        });
+        r.qty.addEventListener('input', function () {
+          r.qty.value = r.qty.value.replace(/\D/g, '');
+          r.on = parseInt(r.qty.value, 10) > 0;
+          refresh();
+        });
+        r.tr = h('tr', {}, [
+          h('td', { class: 'c-cb' }, [r.cb]),
+          h('td', { class: 'c-sku', text: c.sku }),
+          cellText(c.model), cellText(c.name), cellText(c.color), cellText(c.size), cellText(c.category),
+          h('td', { class: 'c-num' }, [String(c.remaining), c.qty_received ? h('span', { class: 'sub', text: '訂' + c.qty_ordered }) : null]),
+          h('td', { class: 'c-in' }, [r.qty]),
+          h('td', { class: 'c-in' }, [r.shelf]),
+          h('td', { class: 'c-in' }, [r.stock]),
+          cellText(c.dest),
+          cellText(c.customer_order_id),
+          h('td', { class: 'c-in' }, [r.note])
+        ]);
+        rows.push(r);
+        tbody.appendChild(r.tr);
+      });
+      const table = h('table', { class: 'grid-table' }, [
+        h('thead', {}, [h('tr', {}, ['勾', '編碼', '型號', '品名', '顏色', '尺寸', '種類', '應到', '實到', '架上位置', '存貨位置', '分貨TO', '客訂單', '備註']
+          .map(function (t) { return h('th', { text: t }); }))]),
+        tbody
+      ]);
+      onTap(submit, function () { submitArrivals(rows, submit); });
+      card.appendChild(h('div', { class: 'nav' }, [allBtn]));
+      card.appendChild(h('div', { class: 'table-wrap' }, [table]));
+      card.appendChild(submit);
+      refresh();
       return card;
     }
 
-    function editQty(c) {
-      const cur = sel[c.line_id] || { qty: c.remaining };
-      const st = stepper(cur.qty, 0);
-      const warn = h('p', { class: 'warn-text' });
-      const note = h('input', { type: 'text', placeholder: '多到時必填，例如：廠商多送', value: cur.note || '' });
-      const shelf = h('input', { type: 'text', placeholder: '選填', value: cur.shelf_loc || '' });
-      const stock = h('input', { type: 'text', placeholder: '選填', value: cur.stock_loc || '' });
-      function refresh() {
-        const q = st.get();
-        warn.textContent = q > c.remaining ? '⚠ 比剩餘數量多 ' + (q - c.remaining) + ' 件，請確認並填備註' : (q === 0 ? '0 件＝不勾這一列' : '');
-      }
-      st.input.addEventListener('input', refresh);
-      refresh();
-      const close = modal([
-        h('h3', { text: itemText(c) }),
-        h('p', { class: 'muted', text: '訂購 ' + c.qty_ordered + '・已到 ' + c.qty_received + '・剩 ' + c.remaining }),
-        h('label', { text: '實到數量' }), st.el, warn,
-        h('label', { text: '備註' }), note,
-        h('label', { text: '架上位置' }), shelf,
-        h('label', { text: '存貨位置' }), stock,
-        h('div', { class: 'row-actions' }, [
-          h('button', { class: 'btn', type: 'button', onTap: function () { close(); } }, ['取消']),
-          h('button', { class: 'btn primary', type: 'button', onTap: function () {
-            const q = st.get();
-            if (isNaN(q) || q < 0) { toast('數量要是 0 以上的整數'); return; }
-            if (q > c.remaining && !note.value.trim()) { toast('多到要填備註'); note.focus(); return; }
-            if (q === 0) delete sel[c.line_id];
-            else sel[c.line_id] = { qty: q, note: note.value.trim(), shelf_loc: shelf.value.trim(), stock_loc: stock.value.trim() };
-            close(); render();
-          } }, ['確定'])
-        ])
-      ]);
-    }
-
-    function submitArrivals(btn) {
-      const d = data;
-      const map = {};
-      d.candidates.forEach(function (c) { map[c.line_id] = c; });
-      const items = Object.keys(sel).map(function (k) { return Object.assign({ line_id: k }, sel[k]); });
-      const total = items.reduce(function (t, i) { return t + i.qty; }, 0);
-      const lines = ['點貨單：' + id, '勾選實到 ' + items.length + ' 列、共 ' + total + ' 件'];
+    function submitArrivals(rows, btn) {
+      const picked = rows.filter(function (r) { return r.on; });
+      const items = [];
+      const lines = [];
       const dest = {};
-      items.forEach(function (i) {
-        const c = map[i.line_id];
-        if (c.dest) dest[c.dest] = (dest[c.dest] || 0) + i.qty;
-        if (i.qty > c.remaining) lines.push('⚠ 多到：' + c.sku + ' 多 ' + (i.qty - c.remaining) + ' 件（' + i.note + '）');
-      });
+      for (let i = 0; i < picked.length; i++) {
+        const r = picked[i], c = r.c;
+        const q = parseInt(r.qty.value, 10);
+        if (!(q >= 1)) { toast(c.sku + ' 的實到數量要是正整數'); r.qty.focus(); return; }
+        const note = r.note.value.trim();
+        if (q > c.remaining && !note) { toast(c.sku + ' 多到 ' + (q - c.remaining) + ' 件，請在備註欄寫原因'); r.note.focus(); return; }
+        if (q > c.remaining) lines.push('⚠ 多到：' + c.sku + ' 多 ' + (q - c.remaining) + ' 件（' + note + '）');
+        if (q < c.remaining) lines.push('部分到貨：' + c.sku + ' 到 ' + q + '／應到 ' + c.remaining);
+        if (c.dest) dest[c.dest] = (dest[c.dest] || 0) + q;
+        items.push({ line_id: c.line_id, qty: q, note: note, shelf_loc: r.shelf.value.trim(), stock_loc: r.stock.value.trim() });
+      }
+      const total = items.reduce(function (t, i) { return t + i.qty; }, 0);
+      const head = ['點貨單：' + id + '（訂貨 ' + data.receipt.order_date + '）', '勾選實到 ' + items.length + ' 列、共 ' + total + ' 件'];
+      const notPicked = rows.length - picked.length;
+      if (notPicked) head.push('沒勾的 ' + notPicked + ' 列視為還沒到，之後可以再點');
       Object.keys(dest).forEach(function (k) { lines.push('分貨→' + destText(k) + '：' + dest[k] + ' 件'); });
       runWrite({
         action: 'arrival_submit', button: btn,
         payload: { receipt_id: id, items: items },
-        confirm: { title: '確認送出實到', lines: lines },
+        confirm: { title: '確認送出實到', lines: head.concat(lines) },
         onUndone: load
-      }).then(function (res) {
-        if (res) { Object.keys(sel).forEach(function (k) { delete sel[k]; }); load(); }
-      });
+      }).then(function (res) { if (res) load(); });
     }
 
+    // 已點到：同樣一列一品項；本店入庫的寫一筆紙本存貨本勾一筆
     function renderArrivals() {
       const d = data;
       const local = d.arrivals.filter(function (a) { return a.local; });
       const done = local.filter(function (a) { return a.paperbook_checked; }).length;
       const card = h('div', { class: 'card' }, [
         h('h3', { text: '已點到（' + d.arrivals.length + ' 列）' }),
-        local.length ? h('p', { class: 'muted', text: '登錄紙本存貨本：寫一筆勾一筆（' + done + '／' + local.length + '）' }) : null
+        local.length ? h('p', { class: 'muted', text: '登錄紙本存貨本：照這張表寫紙本，寫一筆勾一筆（' + done + '／' + local.length + '）。分貨TO 有值的不用寫（第 3 階段處理）。' }) : null
       ]);
-      if (!d.arrivals.length) card.appendChild(h('p', { class: 'muted', text: '還沒有實到' }));
+      if (!d.arrivals.length) { card.appendChild(h('p', { class: 'muted', text: '還沒有實到' })); return card; }
+      const tbody = h('tbody', {});
       d.arrivals.forEach(function (a) {
-        const tags = [];
-        if (!a.local) tags.push(h('span', { class: 'tag tag-dest', text: '分貨→' + a.dest + '（第 3 階段處理）' }));
-        if (a.customer_order_id) tags.push(h('span', { class: 'tag tag-co', text: '客訂 ' + a.customer_order_id }));
-        if (a.qty > a.qty_ordered) tags.push(h('span', { class: 'tag tag-over', text: '多到' }));
-        const info = h('span', { class: 'pick-text' }, [
-          h('span', { class: 'strong', text: itemText(a) + '　× ' + a.qty }),
-          a.note || a.shelf_loc || a.stock_loc ? h('span', { class: 'muted', text: [a.note, a.shelf_loc ? '架上 ' + a.shelf_loc : '', a.stock_loc ? '存貨 ' + a.stock_loc : ''].filter(Boolean).join('・') }) : null,
-          tags.length ? h('span', { class: 'tags' }, tags) : null
-        ]);
-        let main;
+        let first;
         if (a.local && d.can.paperbook) {
-          main = h('button', { class: 'pick-main', type: 'button', onTap: function () { togglePaper(a, main); } }, [
-            h('span', { class: 'check-box', text: a.paperbook_checked ? '✓' : '' }), info
-          ]);
+          const cb = h('button', { class: 'cb', type: 'button', 'aria-label': '登錄存貨本 ' + a.sku, text: a.paperbook_checked ? '✓' : '' });
+          onTap(cb, function () { togglePaper(a, cb); });
+          first = h('td', { class: 'c-cb' }, [cb]);
         } else {
-          main = h('div', { class: 'pick-main' }, [
-            h('span', { class: 'check-box ' + (a.local ? '' : 'na'), text: a.local && a.paperbook_checked ? '✓' : (a.local ? '' : '－') }), info
-          ]);
+          first = h('td', { class: 'c-cb', text: a.local ? (a.paperbook_checked ? '✓' : '') : '－' });
         }
         const canEdit = d.can.receive && !a.paperbook_checked;
-        card.appendChild(h('div', { class: 'pick-row' + (a.local && a.paperbook_checked ? ' on' : '') }, [
-          main,
-          canEdit ? h('button', { class: 'more-btn', type: 'button', 'aria-label': '更多', onTap: function () { arrivalMore(a); } }, ['⋯']) : null
+        tbody.appendChild(h('tr', { class: (a.local && a.paperbook_checked ? 'on' : '') + (a.qty > a.qty_ordered ? ' over' : '') }, [
+          first,
+          h('td', { class: 'c-sku', text: a.sku }),
+          cellText(a.model), cellText(a.name), cellText(a.color), cellText(a.size), cellText(a.category),
+          h('td', { class: 'c-num', text: String(a.qty) }),
+          cellText(a.shelf_loc), cellText(a.stock_loc), cellText(a.dest), cellText(a.customer_order_id), cellText(a.note),
+          h('td', { class: 'c-cb' }, [canEdit ? h('button', { class: 'more-btn', type: 'button', 'aria-label': '更多', onTap: function () { arrivalMore(a); } }, ['⋯']) : null])
         ]));
       });
+      card.appendChild(h('div', { class: 'table-wrap' }, [h('table', { class: 'grid-table' }, [
+        h('thead', {}, [h('tr', {}, ['存貨本', '編碼', '型號', '品名', '顏色', '尺寸', '種類', '實到', '架上位置', '存貨位置', '分貨TO', '客訂單', '備註', '']
+          .map(function (t) { return h('th', { text: t }); }))]),
+        tbody
+      ])]));
       return card;
     }
 
-    function togglePaper(a, el) {
+    function togglePaper(a, cb) {
       const want = !a.paperbook_checked;
       a.paperbook_checked = want;            // 先在畫面上打勾，失敗再改回來
-      el.querySelector('.check-box').textContent = want ? '✓' : '';
-      el.parentNode.classList.toggle('on', want);
+      cb.textContent = want ? '✓' : '';
+      cb.closest('tr').classList.toggle('on', want);
       runWrite({
         action: 'paperbook_set', quick: true,
         payload: { arrival_id: a.arrival_id, checked: want },
@@ -799,6 +803,27 @@
         if (!res) { a.paperbook_checked = !want; render(); return; }
         if (res.receipt_status !== data.receipt.status) load();
       });
+    }
+
+    function renderCheck() {
+      const d = data;
+      const btn = h('button', { class: 'btn primary block', type: 'button' }, ['核對完成，送出']);
+      onTap(btn, function () {
+        runWrite({
+          action: 'check_submit', button: btn,
+          payload: { receipt_id: id },
+          confirm: {
+            title: '確認核對',
+            lines: ['點貨單：' + id, '本店入庫 ' + d.arrivals.filter(function (a) { return a.local; }).length + ' 筆都已對過紙本存貨本', '核對人員不能是點貨人員（' + d.counters.join('、') + '）']
+          },
+          onUndone: load
+        }).then(function (res) { if (res) load(); });
+      });
+      return h('div', { class: 'card' }, [
+        h('h3', { text: '核對（第二人）' }),
+        h('p', { class: 'muted', text: '請另一位同事逐筆對紙本存貨本，確認都寫對了再送出。點貨人員：' + d.counters.join('、') }),
+        btn
+      ]);
     }
 
     function arrivalMore(a) {
@@ -811,7 +836,7 @@
             close();
             runWrite({
               action: 'arrival_edit', payload: { arrival_id: a.arrival_id, void: true },
-              confirm: { title: '確定作廢這筆實到？', lines: [itemText(a) + ' × ' + a.qty], confirmText: '作廢', danger: true, needReason: true },
+              confirm: { title: '確定作廢這筆實到？', lines: [itemText(a) + ' × ' + a.qty, '作廢後這個品項會回到待點貨'], confirmText: '作廢', danger: true, needReason: true },
               onUndone: load
             }).then(function (res) { if (res) load(); });
           } }, ['作廢'])
@@ -879,55 +904,82 @@
     }).catch(function (err) { box.innerHTML = ''; toast(err.message); });
   }
 
-  // ── 店長：貼品項 ──
+  // ── 店長：貼品項（固定 11 欄，依廠商＋訂貨日期自動分批） ──
+
+  const PASTE_HEADERS = ['訂貨日期', '編碼', '廠商', '型號', '品名', '顏色', '尺寸', '種類', '訂購數量', '分貨TO', '客訂單編號'];
 
   function viewPoPaste() {
     header();
-    const L = state.boot.lists;
-    const vSel = selectEl([{ value: '', text: '請選廠商' }].concat(L.vendors.map(function (v) { return { value: v, text: v }; })), '');
     const eta = h('input', { type: 'text', placeholder: '選填，例如：下週二' });
-    const text = h('textarea', { rows: '8', wrap: 'off', placeholder: '從試算表複製多列直接貼上（可含標題列）\n訂貨日期｜編碼｜廠商｜型號｜品名｜顏色｜尺寸｜種類｜訂購數量｜分貨TO｜客訂單編號' });
-    const previewBtn = h('button', { class: 'btn primary block', type: 'button' }, ['預覽']);
+    const text = h('textarea', { rows: '5', wrap: 'off', placeholder: '從舊表「2.訂單品項」複製整列貼上（可含標題列）' });
+    const checkBtn = h('button', { class: 'btn primary block', type: 'button' }, ['檢查格式']);
     const out = h('div', {});
-    text.addEventListener('input', function () { out.innerHTML = ''; });
-    vSel.addEventListener('change', function () { out.innerHTML = ''; });
 
-    onTap(previewBtn, function () {
-      if (!vSel.value) { toast('請選廠商'); return; }
+    // 一貼上就照固定欄位排成表格，錯位一眼看得出來
+    function rawTable() {
+      out.innerHTML = '';
+      const lines = text.value.split(/\r?\n/).filter(function (l) { return l.replace(/\t/g, '').trim(); });
+      if (!lines.length) return;
+      if (lines[0].split('\t').some(function (x) { return x.trim() === '編碼'; })) lines.shift();
+      out.appendChild(h('div', { class: 'card' }, [
+        h('h3', { text: '貼上內容（' + lines.length + ' 列，尚未檢查）' }),
+        h('div', { class: 'table-wrap' }, [pasteTable(lines.map(function (l, i) {
+          const c = l.split('\t');
+          return { n: i + 1, cells: PASTE_HEADERS.map(function (_, j) { return c[j] || ''; }), extra: c.slice(11).some(function (x) { return x.trim(); }), errors: [] };
+        }))])
+      ]));
+    }
+
+    function pasteTable(rows) {
+      return h('table', { class: 'grid-table paste' }, [
+        h('thead', {}, [h('tr', {}, ['#'].concat(PASTE_HEADERS).map(function (t) { return h('th', { text: t }); }))]),
+        h('tbody', {}, [].concat.apply([], rows.map(function (r) {
+          const tr = h('tr', { class: r.errors.length || r.extra ? 'err' : '' }, [cellText(r.n)].concat(r.cells.map(cellText)));
+          return r.errors.length ? [tr, h('tr', { class: 'err-msg' }, [h('td', { colspan: '12', text: '第 ' + r.n + ' 列：' + r.errors.join('；') })])] : [tr];
+        })))
+      ]);
+    }
+
+    let timer = null;
+    text.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(rawTable, 300); });
+
+    onTap(checkBtn, function () {
       if (!text.value.trim()) { toast('請貼上品項'); return; }
       ensureStaff().then(function (s) {
         if (!s) return;
-        previewBtn.disabled = true;
-        return api('po_preview', { vendor: vSel.value, text: text.value }).then(showPreview);
-      }).catch(function (err) { toast(err.message); }).finally(function () { previewBtn.disabled = false; });
+        checkBtn.disabled = true;
+        return api('po_preview', { text: text.value }).then(showPreview);
+      }).catch(function (err) { toast(err.message); }).finally(function () { checkBtn.disabled = false; });
     });
 
     function showPreview(res) {
       out.innerHTML = '';
-      const head = ['#', '訂貨日期', '編碼', '型號', '品名', '顏色', '尺寸', '種類', '數量', '分貨TO', '客訂單'];
-      const table = h('table', { class: 'preview' }, [
-        h('thead', {}, [h('tr', {}, head.map(function (t) { return h('th', { text: t }); }))]),
-        h('tbody', {}, [].concat.apply([], res.rows.map(function (r) {
-          const tr = h('tr', { class: r.errors.length ? 'err' : '' }, [r.n, r.order_date, r.sku, r.model, r.name, r.color, r.size, r.category, r.qty_ordered, r.dest, r.customer_order_id]
-            .map(function (v) { return h('td', { text: String(v === null || v === undefined ? '' : v) }); }));
-          return r.errors.length ? [tr, h('tr', { class: 'err-msg' }, [h('td', { colspan: '11', text: '第 ' + r.n + ' 列：' + r.errors.join('；') })])] : [tr];
-        })))
-      ]);
-      out.appendChild(h('div', { class: 'card' }, [
-        h('h3', { text: '預覽：' + res.rows.length + ' 列、共 ' + res.totalQty + ' 件' }),
-        res.errorCount ? h('p', { class: 'warn-text', text: '有 ' + res.errorCount + ' 列錯誤（紅色），請在試算表修正後重新貼上。' }) : h('p', { class: 'muted', text: '全部正確。建立後預設「隱藏」，接近到貨時再到「訂購批次」打開。' }),
-        h('div', { class: 'table-wrap' }, [table])
-      ]));
+      const rows = res.rows.map(function (r) {
+        return { n: r.n, errors: r.errors, cells: [r.order_date, r.sku, r.vendor, r.model, r.name, r.color, r.size, r.category, r.qty_ordered, r.dest, r.customer_order_id] };
+      });
+      const card = h('div', { class: 'card' }, [h('h3', { text: '檢查結果：' + res.rows.length + ' 列、共 ' + res.totalQty + ' 件' })]);
+      res.problems.forEach(function (p) { card.appendChild(h('p', { class: 'warn-text', text: p })); });
+      if (res.errorCount) {
+        card.appendChild(h('p', { class: 'warn-text', text: '有 ' + res.errorCount + ' 處錯誤（紅色），請在試算表修正後重新貼上。' }));
+      } else {
+        card.appendChild(h('p', { class: 'muted', text: '格式正確。會依「廠商＋訂貨日期」建立 ' + res.groups.length + ' 個批次（預設隱藏）：' }));
+        card.appendChild(h('ul', { class: 'group-list' }, res.groups.map(function (g) {
+          return h('li', { text: g.vendor + '　訂貨 ' + g.order_date + '　' + g.lines + ' 列、' + g.qty + ' 件' });
+        })));
+      }
+      card.appendChild(h('div', { class: 'table-wrap' }, [pasteTable(rows)]));
+      out.appendChild(card);
       if (!res.errorCount && res.rows.length) {
-        const create = h('button', { class: 'btn primary block', type: 'button' }, ['建立訂購批次']);
+        const create = h('button', { class: 'btn primary block', type: 'button' }, ['建立 ' + res.groups.length + ' 個訂購批次']);
         onTap(create, function () {
           runWrite({
             action: 'po_create', button: create,
-            payload: { vendor: vSel.value, text: text.value, eta_note: eta.value.trim() },
+            payload: { text: text.value, eta_note: eta.value.trim() },
             confirm: { title: '確認建立訂購批次', lines: [
-              '收貨店：' + state.boot.stores[state.store], '廠商：' + res.vendor,
-              '品項 ' + res.rows.length + ' 列、共 ' + res.totalQty + ' 件', '建立後預設隱藏，門市還看不到'
-            ] },
+              '收貨店：' + state.boot.stores[state.store],
+              '共 ' + res.rows.length + ' 列、' + res.totalQty + ' 件，分成 ' + res.groups.length + ' 批：'
+            ].concat(res.groups.map(function (g) { return '・' + g.vendor + ' ' + g.order_date + '（' + g.lines + ' 列）'; }))
+              .concat(['建立後預設隱藏，門市還看不到']) },
             onUndone: function () { location.hash = '#po'; }
           }).then(function (r) { if (r) location.hash = '#po'; });
         });
@@ -940,11 +992,11 @@
       h('h2', { text: '店長：貼品項' }),
       h('div', { class: 'card' }, [
         h('p', { class: 'muted', text: '收貨店：' + state.boot.stores[state.store] + (state.boot.device.store === 'ALL' ? '（點上方店名可切換）' : '') }),
-        h('label', { text: '廠商' }), vSel,
-        h('label', { text: '預計到貨' }), eta,
+        h('p', { class: 'muted', text: '固定格式（11 欄）：' + PASTE_HEADERS.join('｜') }),
         h('label', { text: '品項' }), text,
+        h('label', { text: '預計到貨（套用到這次所有批次）' }), eta,
         h('div', { style: 'height:12px' }),
-        previewBtn
+        checkBtn
       ]),
       out
     ]);

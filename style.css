@@ -136,3 +136,34 @@ table.preview th { background: #f0f2f5; }
 table.preview tr.err td { background: #fde7e5; }
 table.preview tr.err-msg td { color: var(--danger); background: #fff6f5; white-space: normal; }
 .scroll-list { max-height: 55vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+
+/* ── 表格式點貨單（一品項一列，和舊表「訂單品項」相同排法） ── */
+.btn.small { min-height: 40px; min-width: 0; padding: 0 14px; font-size: 15px; }
+table.grid-table { border-collapse: separate; border-spacing: 0; font-size: 15px; white-space: nowrap; width: max-content; min-width: 100%; }
+table.grid-table th, table.grid-table td { border-bottom: 1px solid var(--line); border-right: 1px solid #eef0f3; padding: 4px 8px; height: 46px; vertical-align: middle; }
+table.grid-table th { background: #f0f2f5; font-size: 13px; color: #4a4f57; height: 34px; position: sticky; top: 0; }
+table.grid-table tr.on td { background: #f1faf4; }
+table.grid-table tr.over td { background: #fde7e5; }
+table.grid-table tr.err td { background: #fde7e5; }
+table.grid-table tr.err-msg td { color: var(--danger); background: #fff6f5; white-space: normal; height: auto; }
+/* 前兩欄（勾、編碼）左右捲動時固定 */
+table.grid-table .c-cb { position: sticky; left: 0; z-index: 1; background: #fff; width: 52px; text-align: center; padding: 2px 4px; }
+table.grid-table .c-sku { position: sticky; left: 52px; z-index: 1; background: #fff; font-weight: 700; }
+table.grid-table tr.on .c-cb, table.grid-table tr.on .c-sku { background: #f1faf4; }
+table.grid-table tr.over .c-cb, table.grid-table tr.over .c-sku { background: #fde7e5; }
+table.grid-table th:first-child { position: sticky; left: 0; z-index: 2; width: 52px; }
+table.grid-table th:nth-child(2) { position: sticky; left: 52px; z-index: 2; }
+table.grid-table .c-num { text-align: center; font-weight: 700; font-size: 17px; }
+table.grid-table .c-num .sub { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+table.grid-table .c-in { padding: 3px 4px; }
+.cb { width: 44px; height: 40px; border: 2px solid #b8bdc5; border-radius: 8px; background: #fff;
+  font-size: 20px; font-weight: 700; color: #fff; }
+tr.on .cb { background: var(--ok); border-color: var(--ok); }
+input.in-qty, input.in-loc, input.in-note { min-height: 40px !important; padding: 4px 6px !important; font-size: 17px !important; }
+input.in-qty { width: 64px !important; text-align: center; font-weight: 700; }
+input.in-loc { width: 84px !important; }
+input.in-note { width: 140px !important; }
+table.grid-table.paste td, table.grid-table.paste th { height: 32px; font-size: 14px; }
+.group-list { margin: 4px 0 10px; padding-left: 20px; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: 10px; }
+main { max-width: 1200px; }
